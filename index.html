@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="id">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CS Chatbot Klinik (LLM)</title>
+    <style>
+        body {
+            font-family: system-ui, sans-serif;
+            background: #f4f5f7;
+            margin: 0;
+        }
+
+        .app {
+            max-width: 860px;
+            margin: 24px auto;
+            background: #fff;
+            border-radius: 18px;
+            padding: 18px;
+            box-shadow: 0 8px 28px rgba(0, 0, 0, .08);
+        }
+
+        .hdr {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+
+        .hdr .avatar {
+            width: 42px;
+            height: 42px;
+            border-radius: 999px;
+            background: #eceffd;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+        }
+
+        .msgs {
+            height: 62vh;
+            overflow: auto;
+            padding: 8px 4px;
+            border: 1px solid #eee;
+            border-radius: 12px;
+            background: #fafafa;
+        }
+
+        .msg {
+            margin: 12px 0;
+            display: flex;
+        }
+
+        .msg.you {
+            justify-content: flex-end;
+        }
+
+        .bubble {
+            padding: 10px 14px;
+            border-radius: 16px;
+            max-width: 75%;
+            line-height: 1.45;
+        }
+
+        .bot .bubble {
+            background: #eceffd;
+        }
+
+        .you .bubble {
+            background: #d3f9d8;
+        }
+
+        .input {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        button {
+            cursor: pointer;
+        }
+
+        .pill {
+            display: inline-block;
+            padding: 6px 10px;
+            border-radius: 999px;
+            border: 1px solid #ddd;
+            margin: 4px 6px 0 0;
+            background: #fff;
+        }
+
+        .hint {
+            font-size: 12px;
+            color: #666;
+            margin-top: 6px
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 14px;
+            height: 14px;
+            border: 2px solid #999;
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-left: 6px;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="app">
+        <div class="hdr">
+            <div class="avatar">CS</div>
+            <div>
+                <div style="font-weight:700">Asisten Layanan Klinik</div>
+                <div style="font-size:12px;color:#555">Tanya jadwal, booking, cek/batal, atau hubungi CS manusia.</div>
+            </div>
+        </div>
+        <div id="root"></div>
+    </div>
+
+    <!-- React 18 -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script>
+        const N8N_CHAT_URL = "https://YOUR-N8N-DOMAIN/webhook/chat"; // ganti dgn URL webhook POST /chat
+
+        const SUGGESTIONS = ["JADWAL", "BOOKING", "CEK BOOKING", "BATALKAN", "HUBUNGI CS"];
+
+        function App() {
+            const [messages, setMessages] = React.useState(() => {
+                const init = [
+                    { from: "bot", text: "Halo! Saya asisten layanan klinik. Saya bisa bantu:\n• Lihat jadwal dokter\n• Booking dokter\n• Cek status booking\n• Batalkan booking\nKetik 'menu' untuk tombol cepat." }
+                ];
+                try {
+                    const saved = JSON.parse(localStorage.getItem("chat_history") || "[]");
+                    return saved.length ? saved : init;
+                } catch { return init; }
+            });
+            const [input, setInput] = React.useState("");
+            const [loading, setLoading] = React.useState(false);
+
+            // persist
+            React.useEffect(() => {
+                localStorage.setItem("chat_history", JSON.stringify(messages));
+            }, [messages]);
+
+            const addBot = (text) => setMessages(p => [...p, { from: "bot", text }]);
+            const addYou = (text) => setMessages(p => [...p, { from: "you", text }]);
+
+            function getHistoryForLLM() {
+                // konversi messages → [{role, content}]
+                return messages.map(m => m.from === "you"
+                    ? { role: "user", content: m.text }
+                    : { role: "assistant", content: m.text });
+            }
+
+            async function sendToAgent(userText) {
+                setLoading(true);
+                try {
+                    const body = {
+                        message: userText,
+                        history: getHistoryForLLM(),
+                        meta: {} // bisa tambahkan name/contact bila ingin
+                    };
+                    const res = await fetch(N8N_CHAT_URL, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(body)
+                    });
+                    const data = await res.json();
+                    if (data && data.reply) {
+                        addBot(data.reply);
+                    } else {
+                        addBot("Maaf, layanan sedang sibuk. Coba lagi ya.");
+                    }
+                } catch (e) {
+                    addBot("Gagal terhubung ke server. Cek koneksi/CORS.");
+                } finally {
+                    setLoading(false);
+                }
+            }
+
+            function onSend() {
+                const text = input.trim();
+                if (!text || loading) return;
+                addYou(text);
+                setInput("");
+                if (["menu", "help", "bantuan"].includes(text.toLowerCase())) {
+                    addBot("Silakan pilih tombol cepat di bawah ini.");
+                    return;
+                }
+                sendToAgent(text);
+            }
+
+            function onClickSuggestion(s) {
+                if (loading) return;
+                addYou(s);
+                sendToAgent(s);
+            }
+
+            return React.createElement(React.Fragment, null,
+                React.createElement("div", { className: "msgs" },
+                    messages.map((m, i) =>
+                        React.createElement("div", { key: i, className: `msg ${m.from}` },
+                            React.createElement("div", { className: "bubble", style: { whiteSpace: "pre-wrap" } }, m.text)
+                        )
+                    ),
+                    React.createElement("div", { className: "msg bot" },
+                        React.createElement("div", { className: "bubble" },
+                            React.createElement("div", null, "Tindakan cepat:"),
+                            React.createElement("div", null,
+                                SUGGESTIONS.map((s, idx) =>
+                                    React.createElement("button", { className: "pill", key: idx, onClick: () => onClickSuggestion(s) }, s)
+                                )
+                            ),
+                            React.createElement("div", { className: "hint" },
+                                "Contoh: 'jadwal', 'booking besok dengan #3', 'cek booking ABC123', 'batalkan booking ABC123'"
+                            )
+                        )
+                    )
+                ),
+                React.createElement("div", { className: "input" },
+                    React.createElement("input", {
+                        value: input,
+                        onChange: e => setInput(e.target.value),
+                        placeholder: loading ? "Sedang memproses..." : "Tulis pesan...",
+                        disabled: loading,
+                        style: { flex: 1, padding: "10px", borderRadius: "8px", border: "1px solid #ddd" },
+                        onKeyDown: e => e.key === "Enter" && onSend()
+                    }),
+                    React.createElement("button", {
+                        onClick: onSend,
+                        disabled: loading,
+                        style: "padding:10px 16px; border-radius:8px; border:1px solid #ddd"
+                    }, loading ? "Kirim" : "Kirim", loading ? React.createElement("span", { className: "spinner" }) : null)
+                )
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+    </script>
+</body>
+
+</html>
